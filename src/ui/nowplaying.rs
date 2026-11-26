@@ -996,8 +996,8 @@ fn mode_switcher(app: &mut App, ui: &mut Ui, bar: Rect, no_lyrics: bool, video_m
     }
 }
 
-/// Full-bleed visualizer HUD: clean bottom-right controls for MilkDrop and old-school
-/// Winamp shaders. Clicking the open canvas advances to the next preset.
+/// Full-bleed visualizer HUD: clean bottom-right controls for MilkDrop and classic
+/// shaders. Clicking the open canvas advances to the next preset.
 fn visualizer_stage(app: &mut App, ui: &mut Ui, content: Rect, _track: &crate::model::Track) {
     let margin = 12.0;
     let controls_h = 36.0;

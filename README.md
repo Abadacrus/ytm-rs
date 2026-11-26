@@ -258,6 +258,7 @@ ytm-rs is licensed under [GPL-3.0](LICENSE).
 - Listen together runs on a small relay built with [workers-rs](https://github.com/cloudflare/workers-rs) on Cloudflare Durable Objects.
 - The animated background is based on Kawarp from [Better Lyrics](https://github.com/better-lyrics), and the theme presets are adapted from the Better Lyrics theme store, with credit to each theme's creators.
 - Recognize song fingerprints audio with code from [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0).
+- MilkDrop `.milk` visualizer presets are rendered with [projectM](https://github.com/projectM-visualizer/projectm) (LGPL-2.1).
 - Fonts: Inter, DM Sans, Google Sans Flex, Figtree and Instrument Sans (SIL OFL 1.1). Icons: Lucide.
 
 ## Star History

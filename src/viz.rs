@@ -1,7 +1,7 @@
-//! Old-school Winamp-style audio-reactive GPU shaders for Now Playing.
+//! Classic audio-reactive GPU shaders for Now Playing.
 //!
-//! Pairs with `projectm.rs` (real MilkDrop `.milk` presets) to provide classic retro
-//! visualizations (`Winamp` LED + scope, CRT `Oscilloscope`, and mirrored `Spectrum` bars).
+//! Pairs with `projectm.rs` (MilkDrop `.milk` presets) to provide classic retro
+//! visualizations (`Classic` LED bars + scope, CRT `Oscilloscope`, and mirrored `Spectrum` bars).
 //! Works on both OpenGL (`glow`) and `wgpu` (WGSL), matching `shader.rs`.
 
 use std::sync::{Arc, Mutex};
@@ -16,17 +16,17 @@ pub const AUDIO_H: u32 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Preset {
     #[default]
-    Winamp,
+    Classic,
     Oscilloscope,
     Spectrum,
 }
 
 impl Preset {
-    pub const ALL: [Self; 3] = [Self::Winamp, Self::Oscilloscope, Self::Spectrum];
+    pub const ALL: [Self; 3] = [Self::Classic, Self::Oscilloscope, Self::Spectrum];
 
     pub fn id(self) -> &'static str {
         match self {
-            Self::Winamp => "winamp",
+            Self::Classic => "classic",
             Self::Oscilloscope => "oscilloscope",
             Self::Spectrum => "spectrum",
         }
@@ -34,7 +34,7 @@ impl Preset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Winamp => "Winamp",
+            Self::Classic => "Classic",
             Self::Oscilloscope => "Oscilloscope",
             Self::Spectrum => "Spectrum",
         }
@@ -46,7 +46,7 @@ impl Preset {
 
     pub fn index(self) -> f32 {
         match self {
-            Self::Winamp => 0.0,
+            Self::Classic => 0.0,
             Self::Oscilloscope => 1.0,
             Self::Spectrum => 2.0,
         }
@@ -156,8 +156,8 @@ float waveAt(float x) {
   return TEX(u_audio, vec2(clamp(x, 0.0, 1.0), 0.75)).r * 2.0 - 1.0;
 }
 
-// 0: Classic Winamp LED Spectrum + Glowing Oscilloscope
-vec3 viz_winamp(vec2 uv) {
+// 0: Classic LED Spectrum + Glowing Oscilloscope
+vec3 viz_classic(vec2 uv) {
   vec3 col = vec3(0.02, 0.025, 0.04);
   float scan = 0.92 + 0.08 * sin(uv.y * u_resolution.y * 1.5);
 
@@ -276,7 +276,7 @@ void main() {
   vec2 uv = v_uv;
   vec3 col;
   if (u_preset < 0.5) {
-    col = viz_winamp(uv);
+    col = viz_classic(uv);
   } else if (u_preset < 1.5) {
     col = viz_oscilloscope(uv);
   } else {
@@ -336,7 +336,7 @@ fn accent_col() -> vec3<f32> {
   return vec3<f32>(u.accent_r, u.accent_g, u.accent_b);
 }
 
-fn viz_winamp(uv: vec2<f32>) -> vec3<f32> {
+fn viz_classic(uv: vec2<f32>) -> vec3<f32> {
   var col = vec3<f32>(0.02, 0.025, 0.04);
   let scan = 0.92 + 0.08 * sin(uv.y * u.res_y * 1.5);
   let osc_y = 0.74;
@@ -440,7 +440,7 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
   let uv = in.uv;
   var col: vec3<f32>;
   if (u.preset < 0.5) {
-    col = viz_winamp(uv);
+    col = viz_classic(uv);
   } else if (u.preset < 1.5) {
     col = viz_oscilloscope(uv);
   } else {

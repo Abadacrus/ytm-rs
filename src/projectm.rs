@@ -1,4 +1,4 @@
-//! Authentic Winamp MilkDrop visualization engine via statically linked `projectM` v4.
+//! MilkDrop `.milk` preset visualization engine via statically linked `projectM` v4.
 //!
 //! Renders `.milk` preset packs (e.g. Cream of the Crop in `<data_dir>/presets`) directly
 //! inside the OpenGL (`glow`) context while saving and restoring GL state so `egui_glow`
@@ -119,10 +119,6 @@ mod imp {
 
         pub fn preset_name(&self) -> String {
             self.inner.lock().unwrap().as_ref().map(|s| s.current_name.clone()).unwrap_or_default()
-        }
-
-        pub fn preset_count(&self) -> u32 {
-            self.inner.lock().unwrap().as_ref().map_or(0, |s| s.preset_count)
         }
 
         pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect, pcm_chunks: Vec<[f32; 1024]>) {
@@ -292,7 +288,6 @@ mod imp {
         pub fn toggle_lock(&self) -> bool { false }
         pub fn locked(&self) -> bool { false }
         pub fn preset_name(&self) -> String { String::new() }
-        pub fn preset_count(&self) -> u32 { 0 }
         pub fn paint(&self, _painter: &egui::Painter, _rect: egui::Rect, _pcm: Vec<[f32; 1024]>) {}
         pub fn destroy(&self) {}
     }
