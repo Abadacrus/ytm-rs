@@ -1019,6 +1019,44 @@ fn visualizer_stage(app: &mut App, ui: &mut Ui, content: Rect, _track: &crate::m
         }
     }
 
+    // If MilkDrop is selected but no .milk presets are installed yet, offer an on-demand download.
+    if using_milkdrop && let Some(md) = app.milkdrop.as_ref() && !md.has_presets() {
+        let card = Rect::from_center_size(content.center(), vec2(360.0, 128.0));
+        ui.painter().rect(
+            card,
+            14.0,
+            Color32::from_black_alpha(185),
+            egui::Stroke::new(1.0, Color32::from_white_alpha(32)),
+            egui::StrokeKind::Inside,
+        );
+        let mut cui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("viz-download-card")).max_rect(card.shrink(16.0)).layout(egui::Layout::top_down(egui::Align::Center)));
+        cui.label(egui::RichText::new("MilkDrop presets").font(theme::bold(15.0)).color(Color32::WHITE));
+        cui.add_space(4.0);
+        match md.pack_state() {
+            crate::projectm::PackState::Downloading => {
+                cui.label(egui::RichText::new("Downloading Cream of the Crop presets…").font(theme::regular(12.5)).color(theme::text_dim()));
+                cui.add_space(10.0);
+                cui.spinner();
+            }
+            crate::projectm::PackState::Failed(err) => {
+                cui.label(egui::RichText::new(format!("Download failed: {err}")).font(theme::regular(11.5)).color(Color32::from_rgb(255, 130, 130)));
+                cui.add_space(8.0);
+                if widgets::default_chip(&mut cui, "Retry download", true).clicked() {
+                    let b = app.backend.clone();
+                    md.start_download(app.backend.http(), move || b.wake());
+                }
+            }
+            crate::projectm::PackState::Idle => {
+                cui.label(egui::RichText::new("Fetch the open-source preset pack from GitHub (~23 MB)").font(theme::regular(12.0)).color(theme::text_dim()));
+                cui.add_space(10.0);
+                if widgets::default_chip(&mut cui, "Download presets", true).clicked() {
+                    let b = app.backend.clone();
+                    md.start_download(app.backend.http(), move || b.wake());
+                }
+            }
+        }
+    }
+
     // Bottom-right preset name (when MilkDrop is active) and unified native chip bar.
     let bar_rect = Rect::from_min_max(
         pos2(content.left() + margin, content.bottom() - controls_h - margin - 24.0),

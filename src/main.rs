@@ -310,7 +310,7 @@ fn main() -> eframe::Result {
                 (_, Some(rs)) if shader => Some(viz::Visualizer::new_wgpu(rs)),
                 _ => None,
             };
-            let milkdrop = (cc.gl.is_some() && shader && cfg!(target_os = "linux")).then(|| projectm::MilkDrop::new(backend.data_dir().join("presets")));
+            let milkdrop = (cc.gl.is_some() && shader && projectm::MilkDrop::AVAILABLE).then(|| projectm::MilkDrop::new(backend.data_dir().join("presets")));
 
             Ok(Box::new(ui::App::new(
                 backend,

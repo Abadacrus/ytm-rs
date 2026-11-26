@@ -8,17 +8,39 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,CoreAudio");
     }
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        let pm_lib = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("vendor/projectm-prefix/lib64");
-        if pm_lib.join("libprojectM-4.a").exists() {
-            println!("cargo:rustc-link-search=native={}", pm_lib.display());
-            println!("cargo:rustc-link-lib=static=projectM-4-playlist");
-            println!("cargo:rustc-link-lib=static=projectM-4");
-            println!("cargo:rustc-link-lib=dylib=stdc++");
-            println!("cargo:rustc-link-lib=dylib=GL");
+    println!("cargo:rustc-check-cfg=cfg(has_projectm)");
+    println!("cargo:rerun-if-env-changed=PROJECTM_LIB_DIR");
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let pm_candidates: Vec<std::path::PathBuf> = std::env::var_os("PROJECTM_LIB_DIR")
+        .map(std::path::PathBuf::from)
+        .into_iter()
+        .chain([
+            manifest_dir.join("vendor/projectm-prefix/lib64"),
+            manifest_dir.join("vendor/projectm-prefix/lib"),
+        ])
+        .collect();
+    if let Some(pm_lib) = pm_candidates.into_iter().find(|d| d.join("libprojectM-4.a").exists() || d.join("projectM-4.lib").exists()) {
+        println!("cargo:rustc-cfg=has_projectm");
+        println!("cargo:rustc-link-search=native={}", pm_lib.display());
+        println!("cargo:rustc-link-lib=static=projectM-4-playlist");
+        println!("cargo:rustc-link-lib=static=projectM-4");
+        match target_os.as_str() {
+            "linux" => {
+                println!("cargo:rustc-link-lib=dylib=stdc++");
+                println!("cargo:rustc-link-lib=dylib=GL");
+            }
+            "macos" => {
+                println!("cargo:rustc-link-lib=dylib=c++");
+                println!("cargo:rustc-link-lib=framework=OpenGL");
+            }
+            "windows" => {
+                println!("cargo:rustc-link-lib=dylib=opengl32");
+            }
+            _ => {}
         }
     }
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    if target_os == "windows" {
         winresource::WindowsResource::new()
             .set_icon("assets/icon/icon.ico")
             .set_manifest(MANIFEST)
