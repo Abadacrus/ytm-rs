@@ -41,6 +41,7 @@ mod node;
 mod notify;
 mod opus;
 mod preset;
+mod projectm;
 mod recognize;
 mod remote;
 mod shader;
@@ -54,6 +55,7 @@ mod turnstile;
 mod ui;
 mod update;
 mod video;
+mod viz;
 mod webmusic;
 mod ytdlp;
 mod ytm;
@@ -303,6 +305,12 @@ fn main() -> eframe::Result {
                 (_, Some(rs)) if shader => Some(shader::Background::new_wgpu(rs)),
                 _ => None,
             };
+            let viz = match (&cc.gl, &cc.wgpu_render_state) {
+                (Some(gl), _) if shader => viz::Visualizer::new(gl).map_err(|e| log::warn!("visualizer shader unavailable: {e:#}")).ok(),
+                (_, Some(rs)) if shader => Some(viz::Visualizer::new_wgpu(rs)),
+                _ => None,
+            };
+            let milkdrop = (cc.gl.is_some() && shader && cfg!(target_os = "linux")).then(|| projectm::MilkDrop::new(backend.data_dir().join("presets")));
 
             Ok(Box::new(ui::App::new(
                 backend,
@@ -310,6 +318,8 @@ fn main() -> eframe::Result {
                 ui::Channels { resp_rx, audio_rx, media_rx },
                 media,
                 bg,
+                viz,
+                milkdrop,
                 cc.storage,
                 language,
             )))

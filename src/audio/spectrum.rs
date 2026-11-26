@@ -7,6 +7,7 @@ use std::f32::consts::PI;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub const BARS: usize = 24;
+pub const WAVE_LEN: usize = 128;
 const LOW_HZ: f32 = 40.0;
 const HIGH_HZ: f32 = 16_000.0;
 /// Frames per measurement: about 21 ms at 48 kHz.
@@ -16,6 +17,14 @@ const FLOOR_DB: f32 = 60.0;
 
 /// The bars, 0..1 each (f32 bits), for the UI to read.
 pub type Bars = [AtomicU32; BARS];
+/// A 128-sample mono waveform snapshot (-1..1 each, f32 bits), for oscilloscopes/shaders.
+pub struct Wave(pub [AtomicU32; WAVE_LEN]);
+
+impl Default for Wave {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| AtomicU32::new(0)))
+    }
+}
 
 /// A band-pass biquad (Audio EQ Cookbook, 0 dB peak gain).
 #[derive(Clone, Copy, Default)]
@@ -53,6 +62,7 @@ pub struct Spectrum {
     bands: [BandPass; BARS],
     power: [f32; BARS],
     shown: [f32; BARS],
+    wave: [f32; WAVE_LEN],
     channels: usize,
     /// The frame being summed to mono, and how many of its samples are in.
     frame: f32,
@@ -69,11 +79,11 @@ impl Spectrum {
         // Each band as wide as the step between them.
         let q = step.sqrt() / (step - 1.0);
         let bands = std::array::from_fn(|i| BandPass::new(LOW_HZ * step.powi(i as i32), q, rate));
-        Self { bands, power: [0.0; BARS], shown: [0.0; BARS], channels: channels.max(1) as usize, frame: 0.0, channel: 0, frames: 0 }
+        Self { bands, power: [0.0; BARS], shown: [0.0; BARS], wave: [0.0; WAVE_LEN], channels: channels.max(1) as usize, frame: 0.0, channel: 0, frames: 0 }
     }
 
-    /// One interleaved sample in; every `WINDOW` frames, the bars out to `out`.
-    pub fn push(&mut self, s: f32, out: &Bars) {
+    /// One interleaved sample in; every `WINDOW` frames, the bars and waveform go out.
+    pub fn push(&mut self, s: f32, out: &Bars, wave_out: &Wave) {
         self.frame += s;
         self.channel += 1;
         if self.channel < self.channels {
@@ -81,6 +91,13 @@ impl Spectrum {
         }
         let x = self.frame / self.channels as f32;
         (self.frame, self.channel) = (0.0, 0);
+        // Downsample 1024 frames into 128 waveform slots (every 8th frame) for oscilloscope/shader visuals.
+        if (self.frames & 7) == 0 {
+            let idx = (self.frames >> 3) as usize;
+            if idx < WAVE_LEN {
+                self.wave[idx] = x.clamp(-1.0, 1.0);
+            }
+        }
         for (band, p) in self.bands.iter_mut().zip(&mut self.power) {
             let y = band.run(x);
             *p += y * y;
@@ -90,6 +107,9 @@ impl Spectrum {
             return;
         }
         self.frames = 0;
+        for (w, dst) in self.wave.iter().zip(&wave_out.0) {
+            dst.store(w.to_bits(), Ordering::Relaxed);
+        }
         for ((p, shown), out) in self.power.iter_mut().zip(&mut self.shown).zip(out) {
             // RMS in dB, over the floor, to 0..1; a sine at full scale reads about 1.
             let db = 10.0 * (*p / WINDOW as f32 * 2.0).max(1e-12).log10();
@@ -108,11 +128,12 @@ mod tests {
 
     fn bars_for(hz: f32) -> [f32; BARS] {
         let out: Bars = std::array::from_fn(|_| AtomicU32::new(0));
+        let wave = Wave::default();
         let mut s = Spectrum::new(48_000, 2);
         for n in 0..48_000 {
             let x = (2.0 * PI * hz * n as f32 / 48_000.0).sin() * 0.5;
-            s.push(x, &out);
-            s.push(x, &out);
+            s.push(x, &out, &wave);
+            s.push(x, &out, &wave);
         }
         std::array::from_fn(|i| f32::from_bits(out[i].load(Ordering::Relaxed)))
     }
@@ -137,9 +158,10 @@ mod tests {
     #[test]
     fn silence_after_a_sound_doesnt_ring_down_into_denormals() {
         let out: Bars = std::array::from_fn(|_| AtomicU32::new(0));
+        let wave = Wave::default();
         let mut s = Spectrum::new(48_000, 1);
-        s.push(1.0, &out);
-        (0..48_000).for_each(|_| s.push(0.0, &out));
+        s.push(1.0, &out, &wave);
+        (0..48_000).for_each(|_| s.push(0.0, &out, &wave));
         assert!(s.bands.iter().all(|b| [b.y1, b.y2].iter().all(|v| *v == 0.0 || v.is_normal())));
     }
 }

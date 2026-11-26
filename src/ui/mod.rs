@@ -134,6 +134,7 @@ pub enum NpTab {
     Lyrics,
     UpNext,
     Comments,
+    Visualize,
     /// Neither panel: just the artwork.
     Art,
 }
@@ -770,6 +771,12 @@ pub struct App {
     // now playing
     np_open: bool,
     np_tab: NpTab,
+    viz: Option<crate::viz::Visualizer>,
+    milkdrop: Option<crate::projectm::MilkDrop>,
+    viz_use_milkdrop: bool,
+    viz_preset: crate::viz::Preset,
+    viz_peaks: [f32; crate::audio::spectrum::BARS],
+    viz_time: f64,
     queue_open: bool,
     /// The side Up next's width, as its left edge was last dragged to.
     queue_w: f32,
@@ -924,6 +931,8 @@ impl App {
         ch: Channels,
         media: Option<Media>,
         bg: Option<Background>,
+        viz: Option<crate::viz::Visualizer>,
+        milkdrop: Option<crate::projectm::MilkDrop>,
         storage: Option<&dyn eframe::Storage>,
         language: Option<String>,
     ) -> Self {
@@ -1227,6 +1236,12 @@ impl App {
             wheel: wheel::Glide::default(),
             np_open: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
+            viz,
+            viz_use_milkdrop: milkdrop.is_some() && get("viz_engine").as_deref() != Some("shaders"),
+            milkdrop,
+            viz_preset: crate::viz::Preset::from_id(&get("viz_preset").unwrap_or_default()),
+            viz_peaks: [0.0; crate::audio::spectrum::BARS],
+            viz_time: 0.0,
             queue_open: false,
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
@@ -1914,6 +1929,7 @@ impl eframe::App for App {
         }
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         crate::shader::set_glass_on(self.glass_on);
+        self.audio.set_spectrum(self.visualizer || (self.np_open && self.np_tab == NpTab::Visualize));
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
         recognize::popout(self, &ctx);
@@ -2399,6 +2415,8 @@ impl eframe::App for App {
             self.lyric_prefs.save(storage);
         }
         storage.set_string("np_art", b(self.np_tab == NpTab::Art));
+        storage.set_string("viz_preset", self.viz_preset.id().to_owned());
+        storage.set_string("viz_engine", if self.viz_use_milkdrop { "milkdrop" } else { "shaders" }.to_owned());
         // Background test runs leave the user's real "last song" alone unless asked, and
         // where long tracks were left.
         let test_run = std::env::var_os("YTM_BACKGROUND").is_some() && std::env::var_os("YTM_SAVE_SESSION").is_none();
@@ -2416,6 +2434,12 @@ impl eframe::App for App {
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);
+        }
+        if let (Some(viz), Some(gl)) = (&self.viz, gl) {
+            viz.destroy(gl);
+        }
+        if let Some(md) = &self.milkdrop {
+            md.destroy();
         }
         // A downloaded update installs as the app closes (and relaunches it when the
         // user asked to restart).

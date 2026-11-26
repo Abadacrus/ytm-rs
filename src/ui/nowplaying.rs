@@ -122,6 +122,44 @@ fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<
 
 /// Now playing's background laid out over `rect`, drawn only inside `clip`.
 fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind: Option<BehindPanel>) {
+    if app.np_tab == NpTab::Visualize && app.shown_video().is_none() {
+        let painter = ui.painter_at(clip);
+        if app.viz_use_milkdrop
+            && let Some(md) = app.milkdrop.as_ref()
+        {
+            let pcm = if app.playing() { app.audio.status.drain_pcm() } else { Vec::new() };
+            md.paint(&painter, rect, pcm);
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+            return;
+        }
+        // Drain unused PCM chunks if in shader mode so the channel stays fresh.
+        let _ = app.audio.status.drain_pcm();
+        let dt = ui.ctx().input(|i| i.unstable_dt).min(0.05) as f64;
+        if app.playing() {
+            app.viz_time += dt;
+        } else {
+            app.viz_time += dt * 0.15;
+        }
+        let bars = if app.playing() { app.audio.status.spectrum() } else { [0.0; crate::audio::spectrum::BARS] };
+        let wave = if app.playing() { app.audio.status.waveform() } else { [0.0; crate::audio::spectrum::WAVE_LEN] };
+        let level = if app.playing() { app.audio.status.level() } else { 0.0 };
+        let decay = (dt as f32) * 0.55;
+        for (pk, &b) in app.viz_peaks.iter_mut().zip(&bars) {
+            if b >= *pk {
+                *pk = b;
+            } else {
+                *pk = (*pk - decay).max(0.0);
+            }
+        }
+        if let Some(viz) = app.viz.as_ref() {
+            let params = crate::viz::VizParams::build(app.viz_time as f32, &bars, &app.viz_peaks, &wave, level, app.viz_preset, app.accent_color());
+            viz.paint(&painter, rect, params);
+        } else {
+            painter.rect_filled(rect, 0.0, Color32::from_rgb(10, 10, 16));
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+        return;
+    }
     use crate::preset::BgMode;
     let look = app.look();
     let b = &look.background;
@@ -345,8 +383,19 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // it. A music video keeps its own: it's the only way from its song back to the video.
     // A song standing in for a liked video is that video's too, as a music video is.
     let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
-    if look.now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some()))) {
+    let has_video_switch = look.now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some())));
+    if has_video_switch {
         song_video_switch(app, ui, header);
+    }
+    // Always-visible mode switcher (Now Playing / Lyrics / Visualizer / Up Next) at the top
+    // of the Now Playing pane so switching views is one click without hunting for a hover menu.
+    if app.np_open && !video_mode {
+        let switcher_rect = if has_video_switch {
+            Rect::from_min_size(pos2(header.left(), header.bottom() + 4.0), vec2(header.width(), 32.0))
+        } else {
+            header
+        };
+        mode_switcher(app, ui, switcher_rect, no_lyrics, video_mode);
     }
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
@@ -459,44 +508,17 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if compact {
         ui.spacing_mut().item_spacing.x = 4.0;
     }
-    let chip = |ui: &mut Ui, label: &str, on: bool| if compact { super::titlebar::notch_chip(ui, label, on) } else { widgets::default_chip(ui, label, on) };
     let (g, name) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
     let fs_btn = if compact { super::titlebar::notch_button(ui, g, 15.0, name, false) } else { icon_button(ui, g, 18.0, name, false) };
     if fs_btn.clicked() {
         let fs = !app.fullscreen;
         app.set_fullscreen(ui.ctx(), fs);
     }
-    ui.add_space(if compact { 2.0 } else { 8.0 });
-    let mut focused = fs_btn.has_focus();
-    // Clicking the active chip again turns it off, leaving just the artwork. These look
-    // the same in every theme.
-    // Comments, rightmost of the three (right to left: drawn first), with Settings ›
-    // Playback › Show comments on.
     if !app.show_comments && app.np_tab == NpTab::Comments {
         app.np_tab = NpTab::Art;
     }
-    let com = app.show_comments.then(|| chip(ui, crate::tr!("player-comments"), app.np_tab == NpTab::Comments));
-    if com.as_ref().is_some_and(|c| c.clicked()) {
-        app.np_tab = if app.np_tab == NpTab::Comments { NpTab::Art } else { NpTab::Comments };
-    }
-    let up = chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext);
-    if up.clicked() {
-        app.np_tab = if app.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
-    }
-    // A song without lyrics: the chip is off and does nothing, but the choice stays
-    // Lyrics so the next song that has them shows them.
-    let lyr = ui.scope(|ui| {
-        if no_lyrics {
-            ui.disable();
-            ui.multiply_opacity(0.45);
-        }
-        chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") })
-    });
-    if lyr.inner.clicked() {
-        app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
-    }
-    focused |= up.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
-    (ui.min_rect().width(), focused)
+    let _ = (no_lyrics, video_mode);
+    (ui.min_rect().width(), fs_btn.has_focus())
 }
 
 /// Where now playing's side panel is in sliding in or out.
@@ -542,7 +564,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
         Some(s) if s.pass == pass => s,
         prev => {
             let mut last_panel = prev.map_or(NpTab::Lyrics, |s| s.last_panel);
-            if app.np_tab != NpTab::Art {
+            if !matches!(app.np_tab, NpTab::Art | NpTab::Visualize) {
                 last_panel = app.np_tab;
             }
             // Manually switching into Lyrics opens the panel even while lyrics are loading.
@@ -551,7 +573,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
                 lyrics_open = true;
             }
             let want = match app.np_tab {
-                NpTab::Art => false,
+                NpTab::Art | NpTab::Visualize => false,
                 NpTab::UpNext | NpTab::Comments => true,
                 NpTab::Lyrics => {
                     let loaded_lyrics = if no_lyrics {
@@ -627,6 +649,10 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         app.video_frame = None;
         app.glow = None;
         app.restore_art();
+    }
+    if app.np_tab == NpTab::Visualize {
+        visualizer_stage(app, ui, content, track);
+        return;
     }
     let PanelMotion { tab: panel_tab, p, panel_vis, art_vis } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now);
     let ppp = ui.ctx().pixels_per_point();
@@ -932,6 +958,112 @@ fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_
         None => side,
     };
     side.min(art_max_px(cs, fullscreen, Some(window_w)))
+}
+
+/// Always-visible native chip bar at the top center of Now Playing for switching between
+/// Now Playing (artwork), Lyrics, Visualizer, Up next (and Comments when enabled).
+fn mode_switcher(app: &mut App, ui: &mut Ui, bar: Rect, no_lyrics: bool, video_mode: bool) {
+    let mut tabs: Vec<(&str, NpTab, bool)> = vec![
+        ("Now Playing", NpTab::Art, false),
+        (crate::tr!("settings-lyrics"), NpTab::Lyrics, no_lyrics),
+        ("Visualizer", NpTab::Visualize, false),
+        (crate::tr!("ui-up-next"), NpTab::UpNext, false),
+    ];
+    if app.show_comments {
+        tabs.push((crate::tr!("player-comments"), NpTab::Comments, false));
+    }
+    let gap = 6.0;
+    let total_w: f32 = tabs
+        .iter()
+        .map(|(label, _, _)| ui.painter().layout_no_wrap((*label).to_owned(), theme::semibold(13.5), Color32::PLACEHOLDER).size().x + 28.0)
+        .sum::<f32>()
+        + gap * (tabs.len().saturating_sub(1) as f32);
+    let row_rect = Rect::from_center_size(bar.center(), vec2(total_w.min(bar.width()), 34.0));
+    let mut rui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-mode-switcher")).max_rect(row_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    rui.spacing_mut().item_spacing.x = gap;
+    for (label, tab, disabled) in tabs {
+        let resp = rui.scope(|ui| {
+            if disabled {
+                ui.disable();
+                ui.multiply_opacity(0.45);
+            }
+            widgets::default_chip(ui, label, app.np_tab == tab && !disabled)
+                .on_disabled_hover_text(if video_mode { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") })
+        });
+        if resp.inner.clicked() {
+            app.np_tab = tab;
+        }
+    }
+}
+
+/// Full-bleed visualizer HUD: clean bottom-right controls for MilkDrop and old-school
+/// Winamp shaders. Clicking the open canvas advances to the next preset.
+fn visualizer_stage(app: &mut App, ui: &mut Ui, content: Rect, _track: &crate::model::Track) {
+    let margin = 12.0;
+    let controls_h = 36.0;
+    let using_milkdrop = app.viz_use_milkdrop && app.milkdrop.is_some();
+
+    // Click the open canvas area (between top switcher and bottom controls) to cycle presets.
+    let canvas_bottom = content.bottom() - controls_h - margin * 2.0 - if using_milkdrop { 22.0 } else { 0.0 };
+    if canvas_bottom > content.top() + 44.0 {
+        let canvas = Rect::from_min_max(pos2(content.left(), content.top() + 44.0), pos2(content.right(), canvas_bottom));
+        let resp = ui.interact(canvas, ui.scope_id().with("viz-canvas"), Sense::click());
+        if resp.clicked() {
+            if using_milkdrop {
+                if let Some(md) = app.milkdrop.as_ref() {
+                    md.next();
+                }
+            } else {
+                app.viz_preset = app.viz_preset.next();
+            }
+        }
+    }
+
+    // Bottom-right preset name (when MilkDrop is active) and unified native chip bar.
+    let bar_rect = Rect::from_min_max(
+        pos2(content.left() + margin, content.bottom() - controls_h - margin - 24.0),
+        pos2(content.right() - margin, content.bottom() - margin),
+    );
+    if using_milkdrop && let Some(md) = app.milkdrop.as_ref() {
+        let name = md.preset_name();
+        if !name.is_empty() {
+            let max_w = (bar_rect.width() - 8.0).max(80.0);
+            let galley = ui.painter().layout(name, theme::regular(12.5), Color32::from_white_alpha(200), max_w);
+            let pos = pos2((bar_rect.right() - galley.size().x).max(bar_rect.left()), bar_rect.top() + 2.0);
+            ui.painter().galley(pos, galley, Color32::from_white_alpha(200));
+        }
+    }
+
+    let row = Rect::from_min_max(pos2(bar_rect.left(), bar_rect.bottom() - controls_h), bar_rect.max);
+    let mut pui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("viz-controls")).max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    pui.spacing_mut().item_spacing.x = 6.0;
+
+    // Right-to-left order: old-school shaders on the right, MilkDrop (+ Prev/Next/Lock when active) to their left.
+    for preset in crate::viz::Preset::ALL.into_iter().rev() {
+        let selected = !using_milkdrop && app.viz_preset == preset;
+        if widgets::default_chip(&mut pui, preset.label(), selected).clicked() {
+            app.viz_use_milkdrop = false;
+            app.viz_preset = preset;
+        }
+    }
+    if let Some(md) = app.milkdrop.as_ref() {
+        if widgets::default_chip(&mut pui, "MilkDrop", using_milkdrop).clicked() {
+            app.viz_use_milkdrop = true;
+        }
+        if using_milkdrop {
+            pui.add_space(6.0);
+            let locked = md.locked();
+            if widgets::default_chip(&mut pui, if locked { "Locked" } else { "Lock" }, locked).clicked() {
+                md.toggle_lock();
+            }
+            if widgets::default_chip(&mut pui, "Next ›", false).clicked() {
+                md.next();
+            }
+            if widgets::default_chip(&mut pui, "‹ Prev", false).clicked() {
+                md.prev();
+            }
+        }
+    }
 }
 
 /// The corner layout's cover and title.

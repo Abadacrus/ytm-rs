@@ -134,9 +134,12 @@ pub struct AudioStatus {
     log_volume: AtomicBool,
     /// Smoothed output loudness 0..1 (f32 bits), for audio-reactive visuals.
     level: AtomicU32,
-    /// The visualizer's bars (see `spectrum`), measured only while it's on.
+    /// The visualizer's bars and waveform (see `spectrum`), measured only while it's on.
     spectrum: spectrum::Bars,
+    waveform: spectrum::Wave,
     spectrum_on: AtomicBool,
+    /// Stereo interleaved PCM chunks (512 frames = 1024 f32s) for projectM / MilkDrop.
+    pcm: std::sync::OnceLock<(crossbeam_channel::Sender<[f32; 1024]>, crossbeam_channel::Receiver<[f32; 1024]>)>,
     /// How far the output device runs behind the position (its buffer), in ms.
     latency_ms: AtomicU32,
     /// How the network speakers picked are doing, for "Play on" to show.
@@ -250,6 +253,20 @@ impl AudioStatus {
         std::array::from_fn(|i| f32::from_bits(self.spectrum[i].load(Ordering::Relaxed)))
     }
 
+    /// Recent mono waveform snapshot, -1..1 each.
+    pub fn waveform(&self) -> [f32; spectrum::WAVE_LEN] {
+        std::array::from_fn(|i| f32::from_bits(self.waveform.0[i].load(Ordering::Relaxed)))
+    }
+
+    fn pcm_channel(&self) -> &(crossbeam_channel::Sender<[f32; 1024]>, crossbeam_channel::Receiver<[f32; 1024]>) {
+        self.pcm.get_or_init(|| crossbeam_channel::bounded(16))
+    }
+
+    /// Drain queued stereo interleaved PCM chunks (512 frames each) for projectM.
+    pub fn drain_pcm(&self) -> Vec<[f32; 1024]> {
+        self.pcm_channel().1.try_iter().collect()
+    }
+
     fn set_position(&self, ms: u64) {
         self.position_ms.store(ms, Ordering::Relaxed);
         self.sampled_at.store(now_ms(), Ordering::Relaxed);
@@ -344,6 +361,9 @@ struct Meter<S> {
     smooth: f32,
     /// Set up the first time the visualizer is on for this song.
     spectrum: Option<spectrum::Spectrum>,
+    pcm_buf: [f32; 1024],
+    pcm_len: usize,
+    pcm_ch: usize,
 }
 
 impl<S: rodio::Source> Meter<S> {
@@ -355,6 +375,7 @@ impl<S: rodio::Source> Meter<S> {
             inner, status, norm: Arc::new(AtomicU32::new(1f32.to_bits())), cur_norm: 1.0, norm_alpha: 1.0,
             fade_out, seen_out: 0, ramp: None, gate: None, aborted: false,
             pause, pause_step: 0.0, instant_step: 0.0, seen_silenced, acc: 0.0, n: 0, smooth: 0.0, spectrum: None,
+            pcm_buf: [0.0; 1024], pcm_len: 0, pcm_ch: 0,
         };
         m.pause_step = 1.0 / m.samples(PAUSE_FADE_MS) as f32;
         m.instant_step = 1.0 / m.samples(INSTANT_FADE_MS) as f32;
@@ -455,7 +476,31 @@ impl<S: rodio::Source> Iterator for Meter<S> {
         // A song fading out is no longer the one the visuals follow.
         if self.seen_out == 0 && self.status.spectrum_on.load(Ordering::Relaxed) {
             let inner = &self.inner;
-            self.spectrum.get_or_insert_with(|| spectrum::Spectrum::new(inner.sample_rate().get(), inner.channels().get())).push(s, &self.status.spectrum);
+            let channels = inner.channels().get().max(1) as usize;
+            self.spectrum
+                .get_or_insert_with(|| spectrum::Spectrum::new(inner.sample_rate().get(), inner.channels().get()))
+                .push(s, &self.status.spectrum, &self.status.waveform);
+            // Collect interleaved stereo (L, R) frames for projectM without blocking.
+            if channels == 1 {
+                if self.pcm_len + 2 <= self.pcm_buf.len() {
+                    self.pcm_buf[self.pcm_len] = s;
+                    self.pcm_buf[self.pcm_len + 1] = s;
+                    self.pcm_len += 2;
+                }
+            } else {
+                if self.pcm_ch < 2 && self.pcm_len < self.pcm_buf.len() {
+                    self.pcm_buf[self.pcm_len] = s;
+                    self.pcm_len += 1;
+                }
+                self.pcm_ch += 1;
+                if self.pcm_ch >= channels {
+                    self.pcm_ch = 0;
+                }
+            }
+            if self.pcm_len >= self.pcm_buf.len() {
+                let _ = self.status.pcm_channel().0.try_send(self.pcm_buf);
+                self.pcm_len = 0;
+            }
         }
         self.acc += s * s;
         self.n += 1;

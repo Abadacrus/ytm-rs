@@ -8,6 +8,16 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,CoreAudio");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        let pm_lib = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("vendor/projectm-prefix/lib64");
+        if pm_lib.join("libprojectM-4.a").exists() {
+            println!("cargo:rustc-link-search=native={}", pm_lib.display());
+            println!("cargo:rustc-link-lib=static=projectM-4-playlist");
+            println!("cargo:rustc-link-lib=static=projectM-4");
+            println!("cargo:rustc-link-lib=dylib=stdc++");
+            println!("cargo:rustc-link-lib=dylib=GL");
+        }
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         winresource::WindowsResource::new()
             .set_icon("assets/icon/icon.ico")
