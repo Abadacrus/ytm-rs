@@ -316,6 +316,7 @@ pub fn notch_button(ui: &mut Ui, glyph: char, size: f32, name: &str, on: bool) -
 }
 
 /// A chip that fits a notch: white while `selected`.
+#[allow(dead_code)]
 pub fn notch_chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(12.5), Color32::PLACEHOLDER);
     let (r, resp) = ui.allocate_exact_size(vec2(text.size().x + 22.0, NOTCH_BUTTON.y), Sense::click());

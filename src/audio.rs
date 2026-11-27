@@ -100,6 +100,8 @@ fn now_ms() -> u64 {
     EPOCH.elapsed().as_millis() as u64
 }
 
+type PcmChannel = (crossbeam_channel::Sender<[f32; 1024]>, crossbeam_channel::Receiver<[f32; 1024]>);
+
 #[derive(Default)]
 pub struct AudioStatus {
     pub position_ms: AtomicU64,
@@ -139,7 +141,7 @@ pub struct AudioStatus {
     waveform: spectrum::Wave,
     spectrum_on: AtomicBool,
     /// Stereo interleaved PCM chunks (512 frames = 1024 f32s) for projectM / MilkDrop.
-    pcm: std::sync::OnceLock<(crossbeam_channel::Sender<[f32; 1024]>, crossbeam_channel::Receiver<[f32; 1024]>)>,
+    pcm: std::sync::OnceLock<PcmChannel>,
     /// How far the output device runs behind the position (its buffer), in ms.
     latency_ms: AtomicU32,
     /// How the network speakers picked are doing, for "Play on" to show.
@@ -258,7 +260,7 @@ impl AudioStatus {
         std::array::from_fn(|i| f32::from_bits(self.waveform.0[i].load(Ordering::Relaxed)))
     }
 
-    fn pcm_channel(&self) -> &(crossbeam_channel::Sender<[f32; 1024]>, crossbeam_channel::Receiver<[f32; 1024]>) {
+    fn pcm_channel(&self) -> &PcmChannel {
         self.pcm.get_or_init(|| crossbeam_channel::bounded(16))
     }
 

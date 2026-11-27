@@ -95,8 +95,8 @@ impl VizParams {
             rgba[o + 3] = 255;
         }
         let row1 = (AUDIO_W * 4) as usize;
-        for x in 0..AUDIO_W as usize {
-            let s = wave[x].clamp(-1.0, 1.0);
+        for (x, &sample) in wave.iter().enumerate().take(AUDIO_W as usize) {
+            let s = sample.clamp(-1.0, 1.0);
             let o = row1 + x * 4;
             rgba[o] = ((s * 0.5 + 0.5) * 255.0) as u8;
             rgba[o + 1] = (s.abs() * 255.0) as u8;

@@ -925,6 +925,7 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
 }
 
 impl App {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         backend: Backend,
         audio: AudioHandle,
@@ -1357,6 +1358,7 @@ impl App {
             Ok("comments") => app.np_tab = NpTab::Comments,
             Ok("upnext") => app.np_tab = NpTab::UpNext,
             Ok("art") => app.np_tab = NpTab::Art,
+            Ok("viz") | Ok("visualize") => app.np_tab = NpTab::Visualize,
             _ => {}
         }
         app.jam.name = get("jam_name").unwrap_or_default();
