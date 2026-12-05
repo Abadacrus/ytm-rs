@@ -151,6 +151,17 @@ mod either {
     }
 
     pub fn get(key: &str, dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+        // A fallback file is only written when saving to the keyring failed (a successful
+        // keyring save deletes it). If it exists, it holds a newer secret than whatever
+        // may still be in the keyring (e.g. rotated Google cookies), so prefer it and
+        // migrate it back into the keyring once it answers again.
+        if let Some(s) = super::file::get(key, dir)? {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if use_store() && super::store::set(key, &s).is_ok() {
+                let _ = super::file::delete(key, dir);
+            }
+            return Ok(Some(s));
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if use_store() {
             match super::store::get(key) {
@@ -159,7 +170,7 @@ mod either {
                 Err(e) => log::debug!("credential store unavailable: {e:#}"),
             }
         }
-        super::file::get(key, dir)
+        Ok(None)
     }
 
     pub fn set(key: &str, dir: &Path, secret: &[u8]) -> anyhow::Result<()> {

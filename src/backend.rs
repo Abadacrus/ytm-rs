@@ -1032,16 +1032,19 @@ impl Backend {
         // page), and a refused rotation alone isn't proof either: the clients whose
         // sessions last never sign out on their own.
         for attempt in 0..2 {
+            let mut revoked = false;
             if let Err(e) = self.api.rotate().await {
+                revoked = e.is::<crate::webmusic::Revoked>();
                 log::info!("rotating cookies while checking the session: {e:#}");
             }
             let Some(account) = self.api.account() else { return };
             match self.api.session_from_cookie(&account.cookie).await {
                 Ok(_) => return,
                 Err(e) if e.is::<ytmapi::NotSignedIn>() => {
-                    log::warn!("signed-in session looks signed out ({}): {e:#}", if attempt == 0 { "checking again in a minute" } else { "twice" });
+                    let wait = if revoked { 5 } else { 60 };
+                    log::warn!("signed-in session looks signed out ({}): {e:#}", if attempt == 0 { format!("checking again in {wait}s") } else { "twice".into() });
                     if attempt == 0 {
-                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
                     }
                 }
                 // Offline, throttled or similar: nothing learned.

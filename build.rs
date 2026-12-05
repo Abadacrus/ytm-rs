@@ -10,6 +10,8 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(has_projectm)");
     println!("cargo:rerun-if-env-changed=PROJECTM_LIB_DIR");
+    println!("cargo:rerun-if-changed=vendor/projectm-prefix/lib64/libprojectM-4.a");
+    println!("cargo:rerun-if-changed=vendor/projectm-prefix/lib/libprojectM-4.a");
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let pm_candidates: Vec<std::path::PathBuf> = std::env::var_os("PROJECTM_LIB_DIR")
