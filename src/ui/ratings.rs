@@ -121,7 +121,7 @@ impl UnlikeHold {
                 self.phase = HoldPhase::Returning { since: now, from: 1.0 };
             }
             HoldPhase::Returning { since, from } => {
-                self.progress = from * (1.0 - (now - since).clamp(0.0, 1.0) as f32);
+                self.progress = from * (1.0 - ((now - since) / theme::secs(1.0)).clamp(0.0, 1.0) as f32);
                 if clicked {
                     self.hint_until = now + 3.0;
                 }
@@ -250,7 +250,7 @@ pub(super) fn unlike_hint(ui: &Ui, response: &Response) {
     let left = (anchor.center().x - size.x / 2.0).min(screen.right() - size.x - 4.0).max(screen.left() + 4.0);
     let top = (anchor.top() - size.y - 4.0).max(screen.top() + 4.0);
     let rect = Rect::from_min_size(pos2(left, top), size);
-    painter.rect_filled(rect, 7.0, theme::menu_fill_solid());
+    painter.rect_filled(rect, theme::corner(7.0), theme::menu_fill_solid());
     painter.galley(rect.min + vec2(8.0, 4.0), g, text);
     ctx.move_to_top(layer);
 }
@@ -684,8 +684,11 @@ mod tests {
                     played = widgets::track_row(ui, &track, &opts, &mut acts).clicked();
                 });
                 output.textures_delta.clear();
+                // The heart is a texture of its own, the thumbs-down another.
+                let textures = ctx.tex_manager();
                 let heart = output.shapes.iter().any(|s| {
-                    matches!(&s.shape, Shape::LineSegment { points, .. } if points.iter().all(|p| p.distance(slot) < 10.0))
+                    matches!(&s.shape, Shape::Mesh(m) if m.calc_bounds().center().distance(slot) < 1.0
+                        && textures.read().meta(m.texture_id).is_some_and(|m| m.name.starts_with("icon-heart")))
                 });
                 (slot, row_middle, heart, played, acts)
             };

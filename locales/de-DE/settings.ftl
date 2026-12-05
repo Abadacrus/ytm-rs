@@ -348,6 +348,8 @@ settings-home = Startseite
 settings-close-to-tray-desc-linux = Behält ein Symbol im Infobereich. × blendet das Fenster aus, während die Musik weiterspielt. Über das Symbolmenü kannst du es anzeigen, ausblenden oder die App beenden. Ein Klick auf den Titel in der Mediensteuerung zeigt es ebenfalls an. Strg+Q beendet die App.
 settings-close-to-tray-desc = Behält ein Symbol im Infobereich. × blendet das Fenster aus, während die Musik weiterspielt. Klicke auf das Symbol zum Anzeigen oder mit der rechten Maustaste, um es aus- oder einzublenden oder die App zu beenden.
 settings-close-to-tray = In den Infobereich schließen
+settings-tray-click-plays = Klick auf das Symbol spielt ab oder pausiert
+settings-tray-click-plays-desc = Ein Klick auf das Symbol startet oder pausiert die Wiedergabe kurz darauf, statt das Fenster anzuzeigen. Ein Doppelklick zeigt es an, ebenso ein Klick, wenn nichts zum Abspielen da ist.
 settings-tray-no-gtk = Das Symbol im Infobereich braucht GTK, das nicht gestartet werden konnte ({ $error }).
 settings-tray-no-appindicator = Das Symbol im Infobereich braucht die AppIndicator-Bibliothek, die nicht installiert ist: libayatana-appindicator3-1 unter Debian und Ubuntu, libayatana-appindicator-gtk3 unter Fedora (unter Bazzite, Silverblue und anderen atomaren Systemen: rpm-ostree install libayatana-appindicator-gtk3, dann den Computer neu starten), libayatana-appindicator unter Arch.
 settings-song-notifications-desc = Meldet Titel, Interpret und Cover des neuen Songs, wenn das Fenster minimiert, im Infobereich oder hinter anderen Fenstern ist.
@@ -378,6 +380,14 @@ settings-file-lyrics-desc = Heruntergeladene Titel enthalten den Liedtext, den d
 settings-file-lyrics-synced = Synchron
 settings-file-lyrics-plain = Nur Text
 settings-file-lyrics-off = Keiner
+settings-file-format = Dateiformat
+settings-file-format-desc = Für Titel, die du ab jetzt herunterlädst. AAC läuft fast überall. Opus klingt bei gleicher Größe etwas besser, aber manche Player und Geräte spielen es nicht ab.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Wenn ein Titel kein Opus hat
+settings-no-opus-desc = Einige Titel gibt es nur als AAC.
+settings-no-opus-aac = Als AAC speichern
+settings-no-opus-skip = Überspringen
 
 ## Network
 
@@ -502,7 +512,7 @@ settings-whats-new-in = Neu in { $version }
 ## About
 
 settings-about-tagline = Ein schneller, nativer Client für YouTube Music.
-settings-about-lyrics-sources = Better Lyrics API: Musixmatch, LRCLIB, QQ, KuGou und Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou und Better Lyrics TTML
 settings-about-themes-credit = Angepasst aus dem Better Lyrics Theme Store. Auf jeder Karte stehen die Mitwirkenden.
 settings-background = Hintergrund
 settings-about-background-credit = Portierung von Kawarp, MIT © Better Lyrics

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Build the AppImage: one file holding the app, its menu entry and icon. Like the
-# tarballs it runs on the system's own libraries (GTK, WebKitGTK, ALSA, …), so it needs
-# what they need. Beside the app goes appimage.txt, which has it update by putting the
-# new AppImage in place of the file it was started from.
+# tarballs it runs on the system's own libraries (GTK, WebKitGTK and GStreamer's good
+# plugins, ALSA, …), so it needs what they need. Beside the app goes appimage.txt, which
+# has it update by putting the new AppImage in place of the file it was started from.
 #
 #   linux/appimage.sh <binary> <version> <out dir>
 #
@@ -28,6 +28,7 @@ app=$work/ytm-rs.AppDir
 
 install -Dm755 "$bin" "$app/usr/lib/ytm-rs/ytm-rs"
 install -Dm644 "$root/LICENSE" "$app/usr/share/licenses/ytm-rs/LICENSE"
+install -Dm644 "$root/linux/LICENSE-openssl.txt" "$app/usr/share/licenses/ytm-rs/LICENSE-openssl.txt"
 {
     echo "The AppImage runtime in front of this image is type2-runtime $APPIMAGE_RUNTIME_TAG. It statically"
     echo "links libfuse (LGPL-2.1); its source, patches and build scripts are at"

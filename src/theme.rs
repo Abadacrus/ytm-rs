@@ -62,10 +62,10 @@ fn fade() -> f32 {
     f32::from_bits(FADE.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// How long a UI transition written as 1 second runs: [`SPEED`] and the theme's fades
+/// How long a UI transition written as 1 second runs: [`speed`] and the theme's fades
 /// (never 0: a theme's fades go down to 0.3 of the usual).
 pub fn motion() -> f32 {
-    SPEED * fade()
+    speed() * fade()
 }
 
 /// Text and icons on a fill of the main text colour (a primary button, a selected chip).
@@ -133,7 +133,7 @@ pub fn surface_fill() -> Color32 {
     filed(F_SURFACE).unwrap_or(if light() { Color32::from_rgb(252, 251, 253) } else { Color32::from_rgb(28, 24, 32) })
 }
 
-fn luma(c: Color32) -> f32 {
+pub fn luma(c: Color32) -> f32 {
     0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32
 }
 
@@ -717,10 +717,30 @@ pub fn panel_radius() -> u8 {
 /// How far a menu's content sits in from its edge.
 pub const MENU_INSET: i8 = 6;
 
+/// Corner radius of menus, dropdowns, tooltips and dialogs: the theme's menu radius, else
+/// its panels', but at least 12 so the rows inside still have a curve of their own.
+pub fn menu_radius() -> u8 {
+    let a = &crate::preset::active().app;
+    a.menu_radius.unwrap_or(a.panel_radius.max(12.0)).clamp(0.0, 32.0) as u8
+}
+
 /// Corner radius of a row or field inside a menu: the menu's less the inset, so the two
 /// curves run parallel instead of the inner one bulging into the corner.
 pub fn menu_item_radius() -> f32 {
-    (panel_radius() as f32 - MENU_INSET as f32).max(0.0)
+    (menu_radius() as f32 - MENU_INSET as f32).max(0.0)
+}
+
+/// A hovered menu row's corner radius: the theme's own, else [`menu_item_radius`].
+pub fn menu_row_radius() -> f32 {
+    crate::preset::active().app.menu_look.row_radius.map_or_else(menu_item_radius, |r| r.clamp(0.0, 32.0))
+}
+
+/// A corner that is `px` in the default theme, scaled to this theme's menus, so boxes
+/// with no radius setting of their own still look as round or square as the rest.
+pub fn corner(px: f32) -> f32 {
+    /// The default theme's menu radius, which these fixed corners were drawn against.
+    const BASE: f32 = 14.0;
+    (px * menu_radius() as f32 / BASE).round().clamp(0.0, 32.0)
 }
 
 /// Strength of card hover zoom/lift.
@@ -802,13 +822,65 @@ pub fn ease_in_out(t: f32) -> f32 {
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
 }
 
-/// Every UI transition runs at this fraction of the time it's written with: one knob
-/// for how snappy the app feels. (Lyrics keep their own timing.)
-pub const SPEED: f32 = 0.65;
+/// Every UI transition runs at this fraction of the time it's written with, at the
+/// listener's usual animation speed: how snappy the app feels. (Lyrics keep their own timing.)
+const SPEED: f32 = 0.65;
+
+/// Settings › Appearance › Animation speed, as a multiple of the theme's own (f32 bits).
+static ANIM_SPEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// Range and step of Settings › Appearance › Animation speed (1: the theme's own).
+pub const ANIM_SPEED_RANGE: (f32, f32, f32) = (1.0, 4.0, 0.25);
+
+/// Animation speed Off, the step past the fastest (#446): so fast that every transition is
+/// over within a frame, while all the timing that divides by the speed works as it is.
+pub const ANIM_OFF: f32 = 1000.0;
+
+/// The listener's animation speed, never below the theme's own: 2 runs every transition in
+/// half the time.
+pub fn anim_speed() -> f32 {
+    f32::from_bits(ANIM_SPEED.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Whether animations are Off: what's timed from when it started is drawn finished from its
+/// first frame, which at any speed would still start from nothing.
+pub fn anim_off() -> bool {
+    anim_speed() >= ANIM_OFF
+}
+
+/// The fraction of its written time a UI transition runs for: [`SPEED`], shortened by the
+/// listener's animation speed.
+pub fn speed() -> f32 {
+    SPEED / anim_speed()
+}
+
+/// Set the listener's animation speed, and egui's own transitions with it.
+pub fn set_anim_speed(ctx: &egui::Context, factor: f32) {
+    let factor = if factor >= ANIM_OFF { ANIM_OFF } else { factor.clamp(ANIM_SPEED_RANGE.0, ANIM_SPEED_RANGE.1) };
+    if ANIM_SPEED.swap(factor.to_bits(), std::sync::atomic::Ordering::Relaxed) != factor.to_bits() {
+        ctx.global_style_mut(egui_timings);
+    }
+}
+
+/// A transition timed by hand from when it started rather than through [`anim`] (a toast,
+/// a menu's items, a crossfade): its written length, shortened by the listener's animation
+/// speed. These already run at their own pace, so [`SPEED`] isn't applied on top.
+pub fn secs(written: f64) -> f64 {
+    written / f64::from(anim_speed())
+}
+
+/// egui's own transitions (collapsing headers, scroll bars and the like), and its scrolls
+/// to a spot (jumping to the playing song, a search hit).
+fn egui_timings(s: &mut egui::Style) {
+    s.animation_time = 0.18 * speed() * fade();
+    let d = egui::style::ScrollAnimation::default();
+    let k = anim_speed();
+    s.scroll_animation = egui::style::ScrollAnimation { points_per_second: d.points_per_second * k, duration: egui::Rangef::new(d.duration.min / k, d.duration.max / k) };
+}
 
 /// Animate toward `target` (eased), keyed by `id`. Requests repaints while moving.
 pub fn anim(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, target: f32, secs: f32) -> f32 {
-    ctx.animate_value_with_time(egui::Id::unique(id), target, secs * SPEED * fade())
+    ctx.animate_value_with_time(egui::Id::unique(id), target, secs * speed() * fade())
 }
 
 pub fn anim_bool(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, secs: f32) -> f32 {
@@ -817,17 +889,29 @@ pub fn anim_bool(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug
 
 /// [`anim_bool`] uneased: a fade that leaves at once rather than lingering on the way out.
 pub fn anim_bool_linear(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, secs: f32) -> f32 {
-    ctx.animate_bool_with_time(egui::Id::unique(id), on, secs * SPEED * fade())
+    ctx.animate_bool_with_time(egui::Id::unique(id), on, secs * speed() * fade())
 }
 
 /// [`anim_bool`] eased in and out, never overshooting: for a slow, gentle change such as a dimming.
 pub fn anim_bool_soft(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, secs: f32) -> f32 {
-    ease_in_out(ctx.animate_bool_with_time(egui::Id::unique(id), on, secs * SPEED * fade()))
+    ease_in_out(ctx.animate_bool_with_time(egui::Id::unique(id), on, secs * speed() * fade()))
+}
+
+/// [`anim_bool`] for a fade the song's timing starts (a lyric line lighting up), which
+/// Animation speed leaves alone as it does the lyrics.
+pub fn anim_bool_song(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, secs: f32) -> f32 {
+    eased(ctx.animate_bool_with_time(egui::Id::unique(id), on, secs * SPEED * fade()))
+}
+
+/// [`anim`] for a change the song's timing starts (the credits brightening once the last line
+/// is sung), left alone by Animation speed like [`anim_bool_song`].
+pub fn anim_song(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, target: f32, secs: f32) -> f32 {
+    ctx.animate_value_with_time(egui::Id::unique(id), target, secs * SPEED * fade())
 }
 
 /// [`anim_bool`] for a transition whose length the theme sets itself, so `ui_fade_secs` leaves it alone.
 pub fn anim_bool_timed(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, secs: f32) -> f32 {
-    eased(ctx.animate_bool_with_time(egui::Id::unique(id), on, secs * SPEED))
+    eased(ctx.animate_bool_with_time(egui::Id::unique(id), on, secs * speed()))
 }
 
 fn eased(t: f32) -> f32 {
@@ -910,6 +994,7 @@ pub mod icon {
     /// Lucide 0.460's, added to the subset with `airplay` (the font's own codepoints).
     pub const MONITOR_SPEAKER: char = '\u{e210}';
     pub const AIRPLAY: char = '\u{e039}';
+    pub const CAST: char = '\u{e06a}';
     pub const MIC_VOCAL: char = '\u{e349}';
     pub const X: char = '\u{e1b2}';
     pub const HISTORY: char = '\u{e1f5}';
@@ -1320,19 +1405,56 @@ fn load_installed(all: &[SysFamily], name: String) -> Option<Chosen> {
 // symbols and emoji in titles would render as boxes. Memory-mapped, not read, so a
 // 20 MB CJK collection costs only the glyph pages actually drawn.
 #[cfg(windows)]
-const CANDIDATES: &[(&str, u32)] = &[
-    ("C:\\Windows\\Fonts\\segoeui.ttf", 0),   // Latin ext., Greek, Cyrillic, Arabic, Hebrew
-    ("C:\\Windows\\Fonts\\seguisym.ttf", 0),  // symbols, arrows, dingbats
-    ("C:\\Windows\\Fonts\\YuGothM.ttc", 0),   // Japanese
-    ("C:\\Windows\\Fonts\\msyh.ttc", 0),      // Simplified Chinese
-    ("C:\\Windows\\Fonts\\msjh.ttc", 0),      // Traditional Chinese
-    ("C:\\Windows\\Fonts\\malgun.ttf", 0),    // Korean
-    ("C:\\Windows\\Fonts\\Nirmala.ttc", 0),   // Indic scripts
-    ("C:\\Windows\\Fonts\\Nirmala.ttf", 0),
-    ("C:\\Windows\\Fonts\\LeelawUI.ttf", 0),  // Thai, Lao, Khmer
-    ("C:\\Windows\\Fonts\\ebrima.ttf", 0),    // Ethiopic, N'Ko, etc.
-    ("C:\\Windows\\Fonts\\seguiemj.ttf", 0),  // emoji (drawn monochrome)
-];
+const WIN_JA: (&str, u32) = ("C:\\Windows\\Fonts\\YuGothM.ttc", 0);
+#[cfg(windows)]
+const WIN_ZH_CN: (&str, u32) = ("C:\\Windows\\Fonts\\msyh.ttc", 0);
+#[cfg(windows)]
+const WIN_ZH_TW: (&str, u32) = ("C:\\Windows\\Fonts\\msjh.ttc", 0);
+#[cfg(windows)]
+const WIN_KO: (&str, u32) = ("C:\\Windows\\Fonts\\malgun.ttf", 0);
+
+#[cfg(windows)]
+fn cjk_order(locale: &str) -> Option<[(&'static str, u32); 4]> {
+    let lower = locale.to_ascii_lowercase();
+    let tag = lower.as_str();
+    // Traditional Chinese (Taiwan, Hong Kong, Macau) uses Microsoft JhengHei before Simplified;
+    // Simplified Chinese uses Microsoft YaHei; Japanese and Korean prefer Yu Gothic / Malgun Gothic.
+    if tag.starts_with("zh-tw") || tag.starts_with("zh-hk") || tag.starts_with("zh-mo") || tag.starts_with("zh-hant") {
+        Some([WIN_ZH_TW, WIN_ZH_CN, WIN_JA, WIN_KO])
+    } else if tag == "zh" || tag.starts_with("zh-") {
+        Some([WIN_ZH_CN, WIN_ZH_TW, WIN_JA, WIN_KO])
+    } else if tag == "ja" || tag.starts_with("ja-") {
+        Some([WIN_JA, WIN_ZH_CN, WIN_ZH_TW, WIN_KO])
+    } else if tag == "ko" || tag.starts_with("ko-") {
+        Some([WIN_KO, WIN_JA, WIN_ZH_CN, WIN_ZH_TW])
+    } else {
+        None
+    }
+}
+
+/// Windows fallback order: CJK fonts share many Han characters with distinct regional glyphs
+/// and weights (e.g. Yu Gothic Medium vs. Microsoft YaHei Regular), so the active UI language's
+/// script must come first—even when it differs from the OS locale (such as Chinese UI on
+/// Japanese Windows)—falling back to the OS locale only when the UI language is non-CJK.
+#[cfg(windows)]
+fn windows_candidates() -> Vec<(&'static str, u32)> {
+    let cjk = cjk_order(&crate::i18n::current())
+        .or_else(|| sys_locale::get_locales().find_map(|l| cjk_order(&l)))
+        .unwrap_or([WIN_JA, WIN_ZH_CN, WIN_ZH_TW, WIN_KO]);
+    let mut out = vec![
+        ("C:\\Windows\\Fonts\\segoeui.ttf", 0),  // Latin ext., Greek, Cyrillic, Arabic, Hebrew
+        ("C:\\Windows\\Fonts\\seguisym.ttf", 0), // symbols, arrows, dingbats
+    ];
+    out.extend(cjk);
+    out.extend([
+        ("C:\\Windows\\Fonts\\Nirmala.ttc", 0),  // Indic scripts
+        ("C:\\Windows\\Fonts\\Nirmala.ttf", 0),
+        ("C:\\Windows\\Fonts\\LeelawUI.ttf", 0), // Thai, Lao, Khmer
+        ("C:\\Windows\\Fonts\\ebrima.ttf", 0),   // Ethiopic, N'Ko, etc.
+        ("C:\\Windows\\Fonts\\seguiemj.ttf", 0), // emoji (drawn monochrome)
+    ]);
+    out
+}
 
 /// Semibold and bold faces of the fallbacks, so text in a script the primary font
 /// lacks comes out at the weight the line asks for, not regular inside a bold title
@@ -1431,8 +1553,12 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
     let fallback_w = |w: usize| if w > 2 { 0 } else { w };
     static SYSTEM: std::sync::OnceLock<Fallbacks> = std::sync::OnceLock::new();
     let system = SYSTEM.get_or_init(|| {
+        #[cfg(windows)]
+        let candidates = windows_candidates();
+        #[cfg(not(windows))]
+        let candidates = CANDIDATES;
         std::array::from_fn(|w| {
-            CANDIDATES
+            candidates
                 .iter()
                 .filter_map(|&(path, index)| {
                     let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
@@ -1613,7 +1739,7 @@ pub fn install_style(ctx: &egui::Context) {
         s.text_styles.insert(egui::TextStyle::Small, regular(12.0));
         s.visuals = visuals();
         s.interaction.selectable_labels = false;
-        s.animation_time = 0.18 * SPEED * fade();
+        egui_timings(s);
     });
 }
 
@@ -1630,7 +1756,7 @@ fn visuals() -> egui::Visuals {
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     let pr = egui::CornerRadius::same(p.app.panel_radius.clamp(0.0, 32.0) as u8);
     v.window_corner_radius = pr;
-    v.menu_corner_radius = p.app.menu_radius.map_or(pr, |r| egui::CornerRadius::same(r.clamp(0.0, 32.0) as u8));
+    v.menu_corner_radius = egui::CornerRadius::same(menu_radius());
     v.window_stroke = egui::Stroke::new(1.0, if p.app.menu_border > 0.0 { with_alpha(if light() { Color32::BLACK } else { Color32::WHITE }, p.app.menu_border) } else { glass(0.08) });
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: shade(if light() { 0.16 } else { 0.5 }) };
     if let Some([y, blur, a]) = p.app.menu_look.shadow {
@@ -1670,6 +1796,18 @@ fn visuals() -> egui::Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn at_the_usual_animation_speed_transitions_run_as_they_always_have() {
+        // Nothing else sets it in tests: the listener's speed starts at the theme's own.
+        assert_eq!(anim_speed(), 1.0);
+        assert_eq!(speed(), SPEED);
+        assert_eq!(secs(0.32), 0.32);
+        let mut s = egui::Style::default();
+        egui_timings(&mut s);
+        let d = egui::style::ScrollAnimation::default();
+        assert_eq!((s.scroll_animation.points_per_second, s.scroll_animation.duration), (d.points_per_second, d.duration));
+    }
 
     /// The window isn't told a theme, so it keeps following the system's light or dark (#412).
     #[test]
@@ -1799,5 +1937,18 @@ mod tests {
         // A variable font that reaches it is as close as it gets.
         let variable = SysFamily { name: "Test".into(), faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
         assert_eq!(closest_face(&variable, 800.0).unwrap().wght, Some((100.0, 900.0)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cjk_fallback_prefers_the_active_scripts_font() {
+        assert_eq!(cjk_order("zh-CN"), Some([WIN_ZH_CN, WIN_ZH_TW, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("zh-Hans-CN"), Some([WIN_ZH_CN, WIN_ZH_TW, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("zh-TW"), Some([WIN_ZH_TW, WIN_ZH_CN, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("zh-HK"), Some([WIN_ZH_TW, WIN_ZH_CN, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("zh-Hant"), Some([WIN_ZH_TW, WIN_ZH_CN, WIN_JA, WIN_KO]));
+        assert_eq!(cjk_order("ja-JP"), Some([WIN_JA, WIN_ZH_CN, WIN_ZH_TW, WIN_KO]));
+        assert_eq!(cjk_order("ko-KR"), Some([WIN_KO, WIN_JA, WIN_ZH_CN, WIN_ZH_TW]));
+        assert_eq!(cjk_order("en-US"), None);
     }
 }

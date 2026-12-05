@@ -4,11 +4,14 @@
 #[macro_use]
 mod i18n;
 mod appicon;
+mod autostart;
 mod fullscreen;
 mod hls;
 mod proxy;
 mod renderer;
+mod rtss;
 mod airplay;
+mod chromecast;
 mod art;
 mod audio;
 mod awake;
@@ -20,6 +23,8 @@ mod canvas;
 mod deeplink;
 mod destination;
 mod discord;
+#[cfg(target_os = "macos")]
+mod dock_icon;
 mod downloads;
 mod hotkeys;
 mod images;
@@ -35,6 +40,8 @@ mod link;
 mod listenbrainz;
 mod locale;
 mod lyrics;
+mod lyrics_cache;
+mod m4a;
 mod media;
 mod model;
 mod node;
@@ -116,14 +123,14 @@ fn main() -> eframe::Result {
             return Ok(());
         }
     }
-    // A jam link (`ytm-rs://jam/CODE` or the https share link): hand it to the running
-    // instance if there is one, else join once this one is up. Before `init_logging`,
-    // which would truncate the running instance's log file.
-    if let Some(code) = deeplink::from_args() {
-        if deeplink::forward_to_running(&code) {
+    // A link (a jam's, or a song, album, artist or playlist on YouTube Music or YouTube):
+    // hand it to the running instance if there is one, else open it once this one is up.
+    // Before `init_logging`, which would truncate the running instance's log file.
+    if let Some((link, msg)) = deeplink::from_args() {
+        if deeplink::forward_to_running(&msg) {
             return Ok(());
         }
-        deeplink::push(code);
+        deeplink::push(link);
     } else if deeplink::forward_show() {
         return Ok(());
     }
@@ -133,6 +140,7 @@ fn main() -> eframe::Result {
     update::clean_portable();
     stream::init_dev_hooks();
     proxy::init(&data_dir());
+    rtss::init(&data_dir());
 
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the
     // taskbar, so automated test runs don't pop up over whatever the user is doing.
@@ -154,6 +162,11 @@ fn main() -> eframe::Result {
         .with_icon(appicon::get(appicon::load(&data_dir())).icon_data().expect("bundled icons are valid PNGs"));
     if background {
         viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
+    }
+    // Started at sign-in: open without taking focus from whatever the user opened first,
+    // also for the moment a start minimized or in the tray shows before it goes there.
+    if autostart::launched() {
+        viewport = viewport.with_active(false);
     }
     let renderer = renderer::init(&data_dir());
     // Both, so each settles this run's choice.
@@ -216,7 +229,7 @@ fn main() -> eframe::Result {
                 }
             };
 
-            // Jam links from later launches arrive over a pipe (first instance only).
+            // Links from later launches arrive over a pipe (first instance only).
             deeplink::listen(wake);
             // Before the first frame, which then draws in the desktop's light or dark style.
             #[cfg(target_os = "linux")]
@@ -535,7 +548,7 @@ fn settle_window_system() {
     let _ = WAYLAND.set((wayland, wayland && !x11));
 }
 
-fn data_dir() -> std::path::PathBuf {
+pub fn data_dir() -> std::path::PathBuf {
     if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
         return d.into();
     }
